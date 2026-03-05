@@ -8,7 +8,7 @@
 #include "CLUEstering/data_structures/internal/PointsCommon.hpp"
 #include "CLUEstering/detail/concepts.hpp"
 #include "CLUEstering/internal/alpaka/memory.hpp"
-
+#include "CLUEstering/detail/Dim.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -19,23 +19,23 @@
 
 namespace clue {
 
-  template <std::size_t NDim, concepts::queue TQueue>
-  clue::PointsHost<NDim> read_output(TQueue& queue, const std::string& file_path);
+  template <std::size_t NDim>
+  ::clue::PointsHost<NDim> read_output(const std::string& file_path);
 
-  template <concepts::queue TQueue, std::size_t Ndim, concepts::device TDev>
+  template <concepts::Queue TQueue, std::size_t Ndim>
   void copyToHost(TQueue& queue,
                   PointsHost<Ndim>& h_points,
-                  const PointsDevice<Ndim, TDev>& d_points);
+                  const PointsDevice<DevType<TQueue>, Ndim>& d_points);
 
-  template <concepts::queue TQueue, std::size_t Ndim, concepts::device TDev>
-  auto copyToHost(TQueue& queue, const PointsDevice<Ndim, TDev>& d_points);
+  template <concepts::Queue TQueue, std::size_t Ndim>
+  auto copyToHost(TQueue& queue, const PointsDevice<DevType<TQueue>, Ndim>& d_points);
 
-  template <concepts::queue TQueue, std::size_t Ndim, concepts::device TDev>
+  template <concepts::Queue TQueue, std::size_t Ndim>
   void copyToDevice(TQueue& queue,
-                    PointsDevice<Ndim, TDev>& d_points,
+                    PointsDevice<DevType<TQueue>, Ndim>& d_points,
                     const PointsHost<Ndim>& h_points);
 
-  template <concepts::queue TQueue, std::size_t Ndim, concepts::device TDev>
+  template <concepts::Queue TQueue, std::size_t Ndim>
   auto copyToDevice(TQueue& queue, const PointsHost<Ndim>& h_points);
 
   /// @brief The PointsHost class is a data structure that manages points in host memory.
@@ -44,11 +44,10 @@ namespace clue {
   /// @tparam Ndim The number of dimensions of the points to manage
   template <std::size_t Ndim>
   class PointsHost : public internal::points_interface<PointsHost<Ndim>> {
-  private:
-    std::optional<host_buffer<std::byte[]>> m_buffer;
-    PointsView<Ndim> m_view;
     std::optional<ClusterProperties> m_clusterProperties;
     std::optional<std::size_t> m_nclusters;
+    PointsView<Ndim> m_view;
+    std::optional<ALPAKA_TYPEOF(make_host_buffer<std::byte>(std::size_t{}))> m_buffer;
     int32_t m_size;
     bool m_clustered = false;
 
@@ -68,39 +67,35 @@ namespace clue {
 
     /// @brief Constructs a container for the points allocated on the host
     ///
-    /// @param queue The queue to use for memory allocation
+    /// @param dim The number of dimensions of the points to manage
     /// @param n_points The number of points to allocate
-    template <concepts::queue TQueue>
-    PointsHost(TQueue& queue, int32_t n_points);
+    PointsHost(Dim<Ndim> dim, int32_t n_points);
 
     /// @brief Constructs a container for the points allocated on the host using a pre-allocated buffers
     ///
-    /// @param queue The queue to use for memory allocation
+    /// @param dim The number of dimensions of the points to manage
     /// @param n_points The number of points
     /// @param buffer The pre-allocated buffer to use for the points data
-    template <concepts::queue TQueue>
-    PointsHost(TQueue& queue, int32_t n_points, std::span<std::byte> buffer);
+    PointsHost(Dim<Ndim> dim, int32_t n_points, std::span<std::byte> buffer);
 
     /// @brief Constructs a container for the points allocated on the host using interleaved data
     ///
-    /// @param queue The queue to use for memory allocation
+    /// @param dim The number of dimensions of the points to manage
     /// @param n_points The number of points
     /// @param input_buffer The pre-allocated buffer containing interleaved coordinates and weights
     /// @param output_buffer The pre-allocated buffer to store the cluster indexes
     /// @note The input buffer must contain the coordinates and weights in an SoA format
-    template <concepts::queue TQueue>
-    PointsHost(TQueue& queue, int32_t n_points, std::span<float> input, std::span<int> output);
+    PointsHost(Dim<Ndim> dim, int32_t n_points, std::span<float> input, std::span<int> output);
 
     /// @brief Constructs a container for the points allocated on the host using separate coordinate and weight buffers
     ///
-    /// @param queue The queue to use for memory allocation
+    /// @param dim The number of dimensions of the points to manage
     /// @param n_points The number of points
     /// @param coordinates The pre-allocated buffer containing the coordinates
     /// @param weights The pre-allocated buffer containing the weights
     /// @param output The pre-allocated buffer to store the cluster indexes
     /// @note The coordinates buffer must have a size of n_points * Ndim
-    template <concepts::queue TQueue>
-    PointsHost(TQueue& queue,
+    PointsHost(Dim<Ndim> dim,
                int32_t n_points,
                std::span<float> coordinates,
                std::span<float> weights,
@@ -108,42 +103,40 @@ namespace clue {
 
     /// @brief Constructs a container for the points allocated on the host using multiple pre-allocated buffers
     ///
-    /// @param queue The queue to use for memory allocation
+    /// @param dim The number of dimensions of the points to manage
     /// @param n_points The number of points
     /// @param buffers The pre-allocated buffers to use for the points data
-    template <concepts::queue TQueue, std::ranges::contiguous_range... TBuffers>
+    template <std::ranges::contiguous_range... TBuffers>
       requires(sizeof...(TBuffers) == Ndim + 2 and Ndim > 1)
-    PointsHost(TQueue& queue, int32_t n_points, TBuffers&&... buffers);
+    PointsHost(Dim<Ndim> dim, int32_t n_points, TBuffers&&... buffers);
 
     /// @brief Constructs a container for the points allocated on the host using interleaved data
     ///
-    /// @param queue The queue to use for memory allocation
+    /// @param dim The number of dimensions of the points to manage
     /// @param n_points The number of points
     /// @param input_buffer The pre-allocated buffer containing interleaved coordinates and weights
     /// @param output_buffer The pre-allocated buffer to store the cluster indexes
     /// @note The input buffer must contain the coordinates and weights in an SoA format
-    template <concepts::queue TQueue>
-    PointsHost(TQueue& queue, int32_t n_points, float* input, int* output);
+    PointsHost(Dim<Ndim> dim, int32_t n_points, float* input, int* output);
 
     /// @brief Constructs a container for the points allocated on the host using separate coordinate and weight buffers
     ///
-    /// @param queue The queue to use for memory allocation
+    /// @param dim The number of dimensions of the points to manage
     /// @param n_points The number of points
     /// @param coordinates The pre-allocated buffer containing the coordinates
     /// @param weights The pre-allocated buffer containing the weights
     /// @param output The pre-allocated buffer to store the cluster indexes
     /// @note The coordinates buffer must have a size of n_points * Ndim
-    template <concepts::queue TQueue>
-    PointsHost(TQueue& queue, int32_t n_points, float* coordinates, float* weights, int* output);
+    PointsHost(Dim<Ndim> dim, int32_t n_points, float* coordinates, float* weights, int* output);
 
     /// @brief Constructs a container for the points allocated on the host using multiple pre-allocated buffers
     ///
-    /// @param queue The queue to use for memory allocation
+    /// @param dim The number of dimensions of the points to manage
     /// @param n_points The number of points
     /// @param buffers The pre-allocated buffers to use for the points data
-    template <concepts::queue TQueue, concepts::pointer... TBuffers>
+    template <concepts::Pointer... TBuffers>
       requires(sizeof...(TBuffers) == Ndim + 2 and Ndim > 1)
-    PointsHost(TQueue& queue, int32_t n_points, TBuffers... buffers);
+    PointsHost(Dim<Ndim> dim, int32_t n_points, TBuffers... buffers);
 
     PointsHost(const PointsHost&) = delete;
     PointsHost& operator=(const PointsHost&) = delete;
@@ -218,19 +211,19 @@ namespace clue {
 
     void mark_clustered() { m_clustered = true; }
 
-    template <std::size_t _Ndim>
+    template <concepts::Queue _TQueue, std::size_t _Ndim>
     friend class Clusterer;
-    template <concepts::queue _TQueue, std::size_t _Ndim, concepts::device _TDev>
+    template <concepts::Queue _TQueue, std::size_t _Ndim>
     friend void copyToHost(_TQueue& queue,
                            PointsHost<_Ndim>& h_points,
-                           const PointsDevice<_Ndim, _TDev>& d_points);
-    template <concepts::queue _TQueue, std::size_t _Ndim, concepts::device _TDev>
+                           const PointsDevice<DevType<_TQueue>, _Ndim>& d_points);
+    template <concepts::Queue _TQueue, std::size_t _Ndim>
     friend void copyToDevice(_TQueue& queue,
-                             PointsDevice<_Ndim, _TDev>& d_points,
+                             PointsDevice<DevType<_TQueue>, _Ndim>& d_points,
                              const PointsHost<_Ndim>& h_points);
     friend struct internal::points_interface<PointsHost<Ndim>>;
-    template <std::size_t NDim, concepts::queue TQueue>
-    friend clue::PointsHost<NDim> read_output(TQueue& queue, const std::string& file_path);
+    template <std::size_t NDim, concepts::Queue TQueue>
+    friend PointsHost<NDim> read_output(TQueue& queue, const std::string& file_path);
   };
 
 }  // namespace clue

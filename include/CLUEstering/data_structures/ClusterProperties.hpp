@@ -18,11 +18,11 @@ namespace clue {
   /// such as the number of clusters, the size of each cluster and point associations.
   class ClusterProperties {
   private:
-    host_associator m_clusters_to_points;
+    HostAssociationMap m_clusters_to_points;
     std::vector<std::size_t> m_cluster_sizes;
     std::size_t m_nclusters;
 
-    ClusterProperties(std::span<const int> cluster_indexes)
+    ClusterProperties(std::span<int> cluster_indexes)
         : m_clusters_to_points{detail::get_clusters(cluster_indexes)},
           m_cluster_sizes(m_clusters_to_points.size()),
           m_nclusters{m_clusters_to_points.size()} {

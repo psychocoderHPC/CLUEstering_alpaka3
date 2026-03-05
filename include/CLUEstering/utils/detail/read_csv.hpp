@@ -11,22 +11,27 @@
 #include <string>
 
 namespace clue {
-  template <std::size_t NDim, concepts::queue TQueue>
-  inline clue::PointsHost<NDim> read_csv(TQueue& queue, const std::string& file_path) {
+  /// @brief Reads data from an input file
+  ///
+  /// @param dim The dimension of the points input
+  /// @param file_path
+  template <std::size_t NDim>
+  inline PointsHost<NDim> read_csv(const Dim<NDim> dim, const std::string& file_path) {
     std::fstream file(file_path);
     if (!file.is_open()) {
       throw std::runtime_error("Could not open file: " + file_path);
     }
+
     auto n_points =
         std::count(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>(), '\n') -
         1;
 
-    clue::PointsHost<NDim> points(queue, n_points);
+    PointsHost points(dim, n_points);
 
     file = std::fstream(file_path);
-    // discard the header
     std::string buffer;
-    getline(file, buffer);
+    getline(file, buffer);  // discard header
+
     auto point_id = 0;
     while (getline(file, buffer)) {
       std::stringstream buffer_stream(buffer);
@@ -40,27 +45,30 @@ namespace clue {
       points.weights()[point_id] = std::stof(value);
       ++point_id;
     }
-    file.close();
-
     return points;
   }
-
-  template <std::size_t NDim, concepts::queue TQueue>
-  inline clue::PointsHost<NDim> read_output(TQueue& queue, const std::string& file_path) {
+  /// @brief Writes data from to an output file
+  ///
+  /// @param dim The dimension of the written points
+  /// @param file_path
+  template <std::size_t NDim>
+  inline PointsHost<NDim> read_output(Dim<NDim> /** unused **/, const std::string& file_path) {
     std::fstream file(file_path);
     if (!file.is_open()) {
       throw std::runtime_error("Could not open file: " + file_path);
     }
+
     auto n_points =
         std::count(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>(), '\n') -
         1;
-    clue::PointsHost<NDim> points(queue, n_points);
+
+    PointsHost<NDim> points(n_points);
     points.mark_clustered();
 
     file = std::fstream(file_path);
-    // discard the header
     std::string buffer;
-    getline(file, buffer);
+    getline(file, buffer);  // discard header
+
     auto point_id = 0;
     while (getline(file, buffer)) {
       std::stringstream buffer_stream(buffer);
@@ -77,8 +85,6 @@ namespace clue {
 
       ++point_id;
     }
-    file.close();
-
     return points;
   }
 }  // namespace clue

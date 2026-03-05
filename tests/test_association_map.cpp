@@ -1,28 +1,20 @@
 
-#if !defined(ALPAKA_ACC_GPU_CUDA_ENABLED) && !defined(ALPAKA_ACC_GPU_HIP_ENABLED)
-
-#include "CLUEstering/core/detail/defines.hpp"
 #include "CLUEstering/data_structures/PointsHost.hpp"
 #include "CLUEstering/data_structures/internal/MakeAssociator.hpp"
 
-#include <numeric>
 #include <ranges>
 #include <span>
 #include <vector>
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
-
 TEST_CASE("Test binary association map") {
-  const auto host = alpaka::getDevByIdx(alpaka::PlatformCpu{}, 0u);
-  clue::Queue queue(host);
-
   const int32_t size = 1000;
-  auto associations = clue::make_host_buffer<int32_t[]>(queue, size);
+  auto associations = clue::make_host_buffer<int32_t>(size);
   std::ranges::transform(
       std::views::iota(0, size), associations.data(), [](auto x) -> int32_t { return x % 2 == 0; });
   auto map =
-      clue::internal::make_associator(queue, std::span<int32_t>(associations.data(), size), size);
+      clue::internal::make_associator(std::span<const int32_t>(associations.data(), size), size);
 
   SUBCASE("Check size") { CHECK(map.size() == 2); }
   SUBCASE("Check extents") {
@@ -66,21 +58,21 @@ TEST_CASE("Test binary association map") {
 }
 
 TEST_CASE("Test throwing conditions") {
-  const auto host = alpaka::getDevByIdx(alpaka::PlatformCpu{}, 0u);
-  clue::Queue queue(host);
-
-  const int32_t size = 1000;
-  auto associations = clue::make_host_buffer<int32_t[]>(queue, size);
+  auto queue = clue::get_queue(0u);
+  int32_t size = 1000;
+  auto associations = clue::make_host_buffer<int32_t>(size);
   std::ranges::transform(
       std::views::iota(0, size), associations.data(), [](auto x) -> int32_t { return x % 2 == 0; });
 
   SUBCASE("Test construction throwing conditions") {
     CHECK_THROWS(
-        clue::internal::make_associator(queue, std::span<int32_t>(associations.data(), 0), 0));
+        clue::internal::make_associator(std::span<const int32_t>(associations.data(), 0), 0));
   }
-
+  // here we have to use a host associator
+  // since we try to access host memory on the device during map construction
+  // -> test fails on amd gpu
   auto map =
-      clue::internal::make_associator(queue, std::span<int32_t>(associations.data(), size), size);
+      clue::internal::make_associator(std::span<const int32_t>(associations.data(), size), size);
   SUBCASE("Test count throwing conditions") {
     CHECK_THROWS(map.count(-1));
     CHECK_THROWS(map.count(2));
@@ -108,7 +100,7 @@ TEST_CASE("Test throwing conditions") {
   }
 
   const auto const_map =
-      clue::internal::make_associator(queue, std::span<int32_t>(associations.data(), size), size);
+      clue::internal::make_associator(std::span<const int32_t>(associations.data(), size), size);
   SUBCASE("Test lower_bound throwing conditions") {
     CHECK_THROWS(map.lower_bound(-1));
     CHECK_THROWS(map.lower_bound(2));
@@ -129,7 +121,7 @@ TEST_CASE("Test throwing conditions") {
 TEST_CASE("Test binary host_associator") {
   const int32_t size = 1000;
 
-  auto associations = clue::make_host_buffer<int32_t[]>(size);
+  auto associations = clue::make_host_buffer<int32_t>(size);
   std::ranges::transform(
       std::views::iota(0, size), associations.data(), [](auto x) -> int32_t { return x % 2 == 0; });
   auto map = clue::internal::make_associator(std::span<int32_t>(associations.data(), size), size);
@@ -164,9 +156,3 @@ TEST_CASE("Test binary host_associator") {
     CHECK(std::distance(map.equal_range(1).first, map.equal_range(1).second) == size / 2);
   }
 }
-
-#else
-
-int main() {}
-
-#endif
