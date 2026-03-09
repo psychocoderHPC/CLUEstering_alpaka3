@@ -6,7 +6,6 @@
 #include "CLUEstering/data_structures/internal/SearchBox.hpp"
 #include "CLUEstering/data_structures/internal/VecArray.hpp"
 #include "CLUEstering/detail/make_array.hpp"
-#include "CLUEstering/internal/math/math.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -45,8 +44,8 @@ namespace clue::internal {
       }
 
       // Address the cases of underflow and overflow
-      coord_bin = math::min(coord_bin, nperdim - 1);
-      coord_bin = math::max(coord_bin, 0);
+      coord_bin = alpaka::math::min(coord_bin, nperdim - 1);
+      coord_bin = alpaka::math::max(coord_bin, 0);
 
       return coord_bin;
     }
@@ -54,8 +53,8 @@ namespace clue::internal {
     ALPAKA_FN_ACC inline constexpr int getGlobalBin(const float* coords) const {
       int global_bin = 0;
       for (auto dim = 0u; dim != Ndim - 1; ++dim) {
-        global_bin +=
-            math::pow(static_cast<float>(nperdim), Ndim - dim - 1) * getBin(coords[dim], dim);
+        global_bin += alpaka::math::pow(static_cast<float>(nperdim), Ndim - dim - 1) *
+                      getBin(coords[dim], dim);
       }
       global_bin += getBin(coords[Ndim - 1], Ndim - 1);
       return global_bin;
@@ -65,7 +64,7 @@ namespace clue::internal {
       int32_t globalBin = 0;
       for (auto dim = 0u; dim != Ndim; ++dim) {
         auto bin_i = wrapping[dim] ? (Bins[dim] % nperdim) : Bins[dim];
-        globalBin += math::pow(static_cast<float>(nperdim), Ndim - dim - 1) * bin_i;
+        globalBin += alpaka::math::pow(static_cast<float>(nperdim), Ndim - dim - 1) * bin_i;
       }
       return globalBin;
     }
@@ -82,14 +81,16 @@ namespace clue::internal {
       }
     }
 
-    ALPAKA_FN_ACC inline constexpr auto operator[](int32_t globalBinId) {
-      const auto size = offsets[globalBinId + 1] - offsets[globalBinId];
-      const auto offset = offsets[globalBinId];
-      int32_t* buf_ptr = indexes + offset;
-      return std::span<int32_t>{buf_ptr, static_cast<std::size_t>(size)};
+    constexpr auto operator[](int32_t globalBinId) {
+      const auto offset0 = offsets[globalBinId];
+      const auto offset1 = offsets[globalBinId + 1];
+
+      int32_t* buf_ptr = indexes + offset0;
+      // Note: this template instantiation is NOT redundant since CTAD uses functions not marked __host__ __device__
+      return std::span<int, std::dynamic_extent>{buf_ptr, static_cast<size_t>(offset1 - offset0)};
     }
 
-    ALPAKA_FN_ACC inline constexpr float normalizeCoordinate(float coord, int dim) const {
+    constexpr float normalizeCoordinate(float coord, int dim) const {
       const float range = minmax->range(dim);
       float remainder = coord - static_cast<int>(coord / range) * range;
       if (remainder >= minmax->max(dim))
@@ -104,9 +105,10 @@ namespace clue::internal {
       std::array<float, Ndim> distance_vector;
       for (auto dim = 0u; dim != Ndim; ++dim) {
         if (wrapping[dim])
-          distance_vector[dim] = math::fabs(normalizeCoordinate(coord_i[dim] - coord_j[dim], dim));
+          distance_vector[dim] =
+              alpaka::math::abs(normalizeCoordinate(coord_i[dim] - coord_j[dim], dim));
         else
-          distance_vector[dim] = math::fabs(coord_i[dim] - coord_j[dim]);
+          distance_vector[dim] = alpaka::math::abs(coord_i[dim] - coord_j[dim]);
       }
       return distance_vector;
     }

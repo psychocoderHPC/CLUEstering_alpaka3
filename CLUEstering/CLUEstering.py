@@ -19,26 +19,87 @@ from os.path import dirname, exists, join
 path = dirname(__file__)
 sys.path.insert(1, join(path, 'lib'))
 import CLUE_Convolutional_Kernels as clue_kernels
-import CLUE_CPU_Serial as cpu_serial
+import argparse
+backends = []
 
-backends = ["cpu serial"]
-tbb_found = exists(str(*glob(join(path, 'lib/CLUE_CPU_TBB*.so'))))
+# CPU Serial
+matches = glob(join(path, "lib", "CLUE_CPU_Serial*.so"))
+cpu_serial_found = bool(matches) and exists(matches[0])
+if cpu_serial_found:
+    import CLUE_CPU_Serial as cpu_serial
+    backends.append("cpu serial")
+
+# CPU TBB
+matches = glob(join(path, "lib", "CLUE_CPU_TBB*.so"))
+tbb_found = bool(matches) and exists(matches[0])
 if tbb_found:
     import CLUE_CPU_TBB as cpu_tbb
     backends.append("cpu tbb")
-omp_found = exists(str(*glob(join(path, 'lib/CLUE_CPU_OMP*.so'))))
+
+# CPU OpenMP
+matches = glob(join(path, "lib", "CLUE_CPU_OMP*.so"))
+omp_found = bool(matches) and exists(matches[0])
 if omp_found:
     import CLUE_CPU_OMP as cpu_omp
     backends.append("cpu openmp")
-cuda_found = exists(str(*glob(join(path, 'lib/CLUE_GPU_CUDA*.so'))))
+
+# GPU CUDA
+matches = glob(join(path, "lib", "CLUE_GPU_CUDA*.so"))
+cuda_found = bool(matches) and exists(matches[0])
 if cuda_found:
     import CLUE_GPU_CUDA as gpu_cuda
     backends.append("gpu cuda")
-hip_found = exists(str(*glob(join(path, 'lib/CLUE_GPU_HIP*.so'))))
+
+# GPU HIP
+matches = glob(join(path, "lib", "CLUE_GPU_HIP*.so"))
+hip_found = bool(matches) and exists(matches[0])
 if hip_found:
     import CLUE_GPU_HIP as gpu_hip
     backends.append("gpu hip")
+def all_backends():
+    return backends
+""" The Alpaka3 port currently makes cluster labels dependent on execution order.
+    This function can be utilized to still
+    perform a valid correctness check of the clustering results.
+"""
+def canonicalize(labels, outlier=-1):
+    labels = np.asarray(labels)
+    new = labels.copy()
+    mapping = {}
+    next_id = 0
+    for i, c in enumerate(labels):
+        if c == outlier:
+            continue
+        if c not in mapping:
+            mapping[c] = next_id
+            next_id += 1
+        new[i] = mapping[c]
+    return new
 
+
+def clue_args() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Run CLUE clustering on an input dataset.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+
+    parser.add_argument("--input", default="../data/blob.csv", help="Input CSV file")
+    parser.add_argument(
+        "--backend",
+        default="cpu serial",
+        choices=["cpu serial", "cpu tbb", "cpu openmp", "gpu cuda", "gpu hip", "all"],
+        help="Backend to use (must be available in your build)",
+    )
+    parser.add_argument("--dimension", type=list, default = None, help="The dimension that will be used for the clustering algorithm.")
+    parser.add_argument("--device-id", type=int, default = 0, help="Device id for the selected backend")
+    parser.add_argument("--block-size", type=int, default = 1024, help="Block size (used by some backends)")
+    parser.add_argument("--verbose", action="store_true", help="Print timing / cluster count")
+
+    parser.add_argument("--dc", type=float, default = 1.0, help="dc parameter")
+    parser.add_argument("--rhoc", type=float, default = 5.0, help="rhoc parameter")
+    parser.add_argument("--dm", type=float, default = 2.0, help="dm parameter")
+
+    return parser.parse_args()
 
 def is_tbb_available():
     """
@@ -230,7 +291,11 @@ class clusterer:
     :type elapsed_time: float
     """
 
-    def __init__(self, dc: float, rhoc: float, dm: [float, None] = None, seed_dc: [float, None] = None, ppbin: int = 128):
+    def __init__(self, dc: [float, None] = None, rhoc: [float, None] = None, dm: [float, None] = None, seed_dc: [float, None] = None, ppbin: int = 128, args=None):
+        if args is not None:
+            dc = args.dc
+            rhoc = args.rhoc
+            dm = args.dm
         self._dc = dc
         self._rhoc = rhoc
         self._dm = dm
@@ -254,7 +319,6 @@ class clusterer:
         ## Output attributes
         self.clust_prop = None
         self._elapsed_time = 0.
-
     def set_params(self, dc: float, rhoc: float,
                    dm: [float, None] = None, seed_dc: [float, None] = None, ppbin: int = 128) -> None:
         """
@@ -512,7 +576,8 @@ class clusterer:
         :returns: None
         """
         if backend == "all":
-            cpu_serial.listDevices('cpu serial')
+            if cpu_serial_found:
+                cpu_serial.listDevices('cpu serial')
             if tbb_found:
                 cpu_tbb.listDevices('cpu tbb')
             if omp_found:
@@ -522,7 +587,10 @@ class clusterer:
             if hip_found:
                 gpu_hip.listDevices('gpu hip')
         elif backend == "cpu serial":
-            cpu_serial.listDevices(backend)
+            if cpu_serial_found:
+                cpu_serial.listDevices(backend)
+            else:
+                print("CPU Serial not found. Please re-compile the library and try again.")
         elif backend == "cpu tbb":
             if tbb_found:
                 cpu_tbb.listDevices(backend)
@@ -598,10 +666,13 @@ class clusterer:
 
         start = time.time_ns()
         if backend == "cpu serial":
-            cluster_id_is_seed = cpu_serial.mainRun(self._dc, self._rhoc, self._dm, self._seed_dc,
+            if cpu_serial_found:
+                cluster_id_is_seed = cpu_serial.mainRun(self._dc, self._rhoc, self._dm, self._seed_dc,
                                                     self._ppbin, self.wrapped, data.coords, data.results,
                                                     self._kernel, data.n_dim,
                                                     data.n_points, block_size, device_id)
+            else:
+                print("CPU Serial not found. Please re-compile the library and try again.")
         elif backend == "cpu tbb":
             if tbb_found:
                 cluster_id_is_seed = cpu_tbb.mainRun(self._dc, self._rhoc, self._dm, self._seed_dc,
@@ -656,6 +727,14 @@ class clusterer:
         if verbose:
             print(f'CLUE executed in {self._elapsed_time} ms')
             print(f'Number of clusters found: {self.clust_prop.n_clusters}')
+    def run_clue_from_args(self,args):
+        return self.run_clue(
+            backend=args.backend,
+            block_size=args.block_size,
+            device_id=args.device_id,
+            verbose=args.verbose,
+            dimensions=args.dimension,
+        )
 
     def fit(self,
             data: Union[pd.DataFrame,str,dict,list,np.ndarray],

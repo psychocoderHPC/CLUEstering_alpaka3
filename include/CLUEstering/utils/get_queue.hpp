@@ -4,32 +4,26 @@
 
 #pragma once
 
-#include "CLUEstering/core/detail/defines.hpp"
 #include "CLUEstering/detail/concepts.hpp"
 #include <concepts>
+#include <queue>
 #include <alpaka/alpaka.hpp>
 
 namespace clue {
-
-  /// @brief Get an alpaka queue created from a device correspoding to a given index
-  ///
-  /// @tparam TIdx The type of the device index, must be an integral type
-  /// @param device_id The index of the device
-  /// @return An alpaka queue created from the device corresponding to the given index
-  template <std::integral TIdx>
-  inline clue::Queue get_queue(TIdx device_id = TIdx{}) {
-    auto device = alpaka::getDevByIdx(clue::Platform{}, device_id);
-    return clue::Queue{device};
+  /// @brief Get a static alpaka queue created from a corresponding device (default is a blocking queue)
+  template <alpaka::onHost::concepts::Device T_Device,
+            alpaka::concepts::QueueKind T_Kind = alpaka::queueKind::Blocking>
+  inline auto& get_queue(T_Device& device, T_Kind kind = T_Kind{}) {
+    static auto queue = device.makeQueue(kind);
+    return queue;
   }
-
-  /// @brief Get an alpaka queue created from a given device
-  ///
-  /// @tparam TDevice The type of the device, must satisfy the `concepts::device` concept
-  /// @param device The device to create the queue from
-  /// @return An alpaka queue created from the given device
-  template <concepts::device TDevice>
-  inline clue::Queue get_queue(const TDevice& device) {
-    return clue::Queue{device};
+  /// @brief Get a static alpaka queue created from a corresponding device (default is a blocking queue)
+  template <std::integral T_Id, alpaka::concepts::QueueKind T_Kind = alpaka::queueKind::Blocking>
+  inline auto& get_queue(T_Id Id, T_Kind kind = T_Kind{}) {
+    return get_queue(DevicePool::deviceAt(Id));
   }
+  template <alpaka::onHost::concepts::Device T_Device,
+            alpaka::concepts::QueueKind T_Kind = alpaka::queueKind::Blocking>
+  auto& get_queue(const T_Device&, T_Kind = {}) = delete;
 
 }  // namespace clue

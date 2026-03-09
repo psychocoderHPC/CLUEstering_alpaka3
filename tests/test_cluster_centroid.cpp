@@ -5,29 +5,28 @@
 #include <ranges>
 #include <span>
 #include <vector>
-
-#include <fmt/core.h>
-#include <fmt/format.h>
-
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 
 TEST_CASE("Test computation of cluster centroid") {
-  const auto device = clue::get_device(0u);
-  clue::Queue queue(device);
+  auto device = clue::DevicePool::deviceAt(0u);
+  auto queue = clue::get_queue(device);
 
   const auto test_file_path = std::string(TEST_DATA_DIR) + "/data_32768.csv";
-  clue::PointsHost<2> h_points = clue::read_csv<2>(queue, test_file_path);
+  auto dim = clue::Dim<2>{};
+  clue::PointsHost h_points = read_csv(dim, test_file_path);
   const auto n_points = h_points.size();
-  clue::PointsDevice<2> d_points(queue, n_points);
+
+  clue::PointsDevice d_points{device, dim, n_points};
 
   const float dc{21.f}, rhoc{10.f}, outlier{21.f};
-  clue::Clusterer<2> algo(queue, dc, rhoc, outlier);
+  constexpr auto dim2 = clue::Dim<2>{};
+  clue::Clusterer algo(queue, dim2, dc, rhoc, outlier);
 
   algo.make_clusters(queue, h_points, d_points);
 
   SUBCASE("Check centroid of cluster 0") {
-    auto centroid = clue::cluster_centroid(h_points, 0);
+    auto centroid = cluster_centroid(h_points, 0);
     std::ranges::for_each(centroid, [](auto coord) -> void {
       CHECK(std::isfinite(coord));
       CHECK(!std::isnan(coord));
@@ -36,19 +35,21 @@ TEST_CASE("Test computation of cluster centroid") {
 }
 
 TEST_CASE("Test computation of all cluster centroids") {
-  const auto device = clue::get_device(0u);
-  clue::Queue queue(device);
+  auto device = clue::DevicePool::deviceAt(0u);
+  auto queue = clue::get_queue(device);
 
   const auto test_file_path = std::string(TEST_DATA_DIR) + "/data_32768.csv";
-  clue::PointsHost<2> h_points = clue::read_csv<2>(queue, test_file_path);
+  auto dim = ::clue::Dim<2>{};
+  clue::PointsHost h_points = read_csv(dim, test_file_path);
   const auto n_points = h_points.size();
-  clue::PointsDevice<2> d_points(queue, n_points);
+
+  clue::PointsDevice d_points{device, dim, n_points};
 
   const float dc{21.f}, rhoc{10.f}, outlier{21.f};
-  clue::Clusterer<2> algo(queue, dc, rhoc, outlier);
+  clue::Clusterer algo(queue, dim, dc, rhoc, outlier);
 
   algo.make_clusters(queue, h_points, d_points);
-  auto centroids = clue::cluster_centroids(h_points);
-  auto clusters = clue::get_clusters(h_points);
+  auto centroids = cluster_centroids(h_points);
+  auto clusters = get_clusters(h_points);
   CHECK(centroids.size() == clusters.size());
 }

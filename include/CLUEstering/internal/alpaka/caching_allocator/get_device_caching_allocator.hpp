@@ -8,16 +8,15 @@
 #include "CLUEstering/internal/alpaka/caching_allocator/allocator_config.hpp"
 #include "CLUEstering/internal/alpaka/caching_allocator/caching_allocator.hpp"
 #include "CLUEstering/internal/alpaka/devices.hpp"
-#include "CLUEstering/internal/alpaka/get_device_index.hpp"
 
 namespace clue {
 
   namespace detail {
 
     template <typename TDevice, typename TQueue>
-    auto allocate_device_allocators() {
+    auto allocate_device_allocators(TDevice const&, TQueue const& queue) {
       using Allocator = CachingAllocator<TDevice, TQueue>;
-      auto const& devices = clue::enumerate<alpaka::Platform<TDevice>>();
+      auto const& devices = DevicePool::get().devices();
       auto const size = devices.size();
 
       // allocate the storage for the objects
@@ -26,6 +25,7 @@ namespace clue {
       // construct the objects in the storage
       for (size_t index = 0; index < size; ++index) {
         new (ptr + index) Allocator(devices[index],
+                                    queue,
                                     config::binGrowth,
                                     config::minBin,
                                     config::maxBin,
@@ -49,16 +49,11 @@ namespace clue {
   }  // namespace detail
 
   template <typename TDevice, typename TQueue>
-  inline CachingAllocator<TDevice, TQueue>& getDeviceCachingAllocator(TDevice const& device) {
+  inline auto getDeviceCachingAllocator(TDevice const& device, TQueue const& queue) -> auto& {
     // initialise all allocators, one per device
-    static auto allocators = detail::allocate_device_allocators<TDevice, TQueue>();
+    static auto allocators = detail::allocate_device_allocators(device, queue);
 
-    size_t const index = getDeviceIndex(device);
-
-    std::vector<TDevice> devs = alpaka::getDevs(alpaka::Platform<TDevice>{});
-
-    assert(index < clue::enumerate<alpaka::Platform<TDevice>>().size());
-
+    size_t const index = DevicePool::indexOf(device);
     // the public interface is thread safe
     return allocators[index];
   }

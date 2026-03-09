@@ -1,7 +1,6 @@
 
 #pragma once
 
-#include "CLUEstering/data_structures/PointsHost.hpp"
 #include "CLUEstering/data_structures/PointsDevice.hpp"
 #include "CLUEstering/data_structures/internal/MakeAssociator.hpp"
 #include "CLUEstering/detail/concepts.hpp"
@@ -11,7 +10,6 @@
 #include <cassert>
 #include <cstddef>
 #include <span>
-
 namespace clue {
   namespace detail {
 
@@ -25,11 +23,12 @@ namespace clue {
       return internal::make_associator(cluster_ids, static_cast<int>(clustered_points));
     }
 
-    template <concepts::queue TQueue>
+    template <concepts::Queue TQueue>
     inline auto get_clusters(TQueue& queue, std::span<const int> cluster_ids) {
       auto clustered_points = internal::algorithm::count_if(
-          cluster_ids.begin(), cluster_ids.end(), non_negative<int>{});
-      return internal::make_associator(queue, cluster_ids, clustered_points);
+          queue, cluster_ids.begin(), cluster_ids.end(), non_negative<int>{});
+      std::cout << " points: " << static_cast<int>(clustered_points) << std::endl;
+      return internal::make_associator(queue, cluster_ids, static_cast<int>(clustered_points));
     }
 
   }  // namespace detail
@@ -40,8 +39,8 @@ namespace clue {
     return detail::get_clusters(points.clusterIndexes());
   }
 
-  template <concepts::queue TQueue, std::size_t Ndim>
-  inline auto get_clusters(TQueue& queue, const PointsDevice<Ndim>& points) {
+  template <concepts::Queue TQueue, std::size_t Ndim>
+  inline auto get_clusters(TQueue& queue, const PointsDevice<DevType<TQueue>, Ndim>& points) {
     assert(points.clustered());
     return detail::get_clusters(queue, points.clusterIndexes());
   }

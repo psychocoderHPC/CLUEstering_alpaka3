@@ -7,8 +7,7 @@
 #include "CLUEstering/internal/algorithm/reduce/reduce.hpp"
 #include "CLUEstering/internal/alpaka/memory.hpp"
 #include "CLUEstering/internal/meta/apply.hpp"
-#include "CLUEstering/internal/nostd/maximum.hpp"
-
+#include "CLUEstering/internal/alpaka/minMax.hpp"
 #include <alpaka/alpaka.hpp>
 #include <cassert>
 #include <cstdint>
@@ -16,20 +15,29 @@
 #include <optional>
 #include <span>
 #include <tuple>
+#include <CLUEstering/internal/algorithm/extrema/extrema.hpp>
 
 namespace clue {
 
   namespace soa::device {
 
     template <std::size_t Ndim>
-    inline auto computeSoASize(int32_t n_points) {
+    inline auto computeSoASize(Dim<Ndim> /**unused **/, int32_t n_points) {
       if (n_points <= 0) {
         throw std::invalid_argument(
             "Number of points passed to PointsDevice constructor must be positive.");
       }
       return ((Ndim + 2) * sizeof(float) + 3 * sizeof(int)) * n_points;
     }
+    template <concepts::Queue TQueue, std::size_t Ndim>
+    void copyToHost(TQueue& queue,
+                    PointsHost<Ndim>& h_points,
+                    const PointsDevice<DevType<TQueue>, Ndim>& d_points);
 
+    template <concepts::Queue TQueue, std::size_t Ndim>
+    void copyToDevice(TQueue& queue,
+                      PointsDevice<DevType<TQueue>, Ndim>& d_points,
+                      const PointsHost<Ndim>& h_points);
     template <std::size_t Ndim>
     inline void partitionSoAView(PointsView<Ndim>& view, std::byte* buffer, int32_t n_points) {
       meta::apply<Ndim>([&]<std::size_t Dim>() {
@@ -64,9 +72,8 @@ namespace clue {
                                  std::span<float> coordinates,
                                  std::span<float> weights,
                                  std::span<int> output) {
-      meta::apply<Ndim>([&]<std::size_t Dim>() {
-        view.coords[Dim] = reinterpret_cast<float*>(coordinates.data() + Dim * n_points);
-      });
+      meta::apply<Ndim>(
+          [&]<std::size_t Dim>() { view.coords[Dim] = coordinates.data() + Dim * n_points; });
       view.weight = weights.data();
       view.cluster_index = output.data();
       view.is_seed = reinterpret_cast<int*>(alloc_buffer);
@@ -74,7 +81,7 @@ namespace clue {
       view.nearest_higher = reinterpret_cast<int*>(alloc_buffer + 2 * n_points * sizeof(float));
       view.n = n_points;
     }
-    template <std::size_t Ndim, concepts::pointer... TBuffers>
+    template <std::size_t Ndim, concepts::Pointer... TBuffers>
       requires(sizeof...(TBuffers) == 3)
     inline void partitionSoAView(PointsView<Ndim>& view,
                                  std::byte* alloc_buffer,
@@ -108,7 +115,7 @@ namespace clue {
       view.nearest_higher = reinterpret_cast<int*>(alloc_buffer + 2 * n_points * sizeof(float));
       view.n = n_points;
     }
-    template <std::size_t Ndim, concepts::pointer... TBuffers>
+    template <std::size_t Ndim, concepts::Pointer... TBuffers>
       requires(sizeof...(TBuffers) == 2)
     inline void partitionSoAView(PointsView<Ndim>& view,
                                  std::byte* alloc_buffer,
@@ -126,7 +133,7 @@ namespace clue {
       view.nearest_higher = reinterpret_cast<int*>(alloc_buffer + 2 * n_points * sizeof(float));
       view.n = n_points;
     }
-    template <std::size_t Ndim, concepts::pointer... TBuffers>
+    template <std::size_t Ndim, concepts::Pointer... TBuffers>
       requires(sizeof...(TBuffers) == Ndim + 2 and Ndim > 1)
     inline void partitionSoAView(PointsView<Ndim>& view,
                                  std::byte* alloc_buffer,
@@ -147,126 +154,135 @@ namespace clue {
 
   }  // namespace soa::device
 
-  template <std::size_t Ndim, concepts::device TDev>
-  template <concepts::queue TQueue>
-  inline PointsDevice<Ndim, TDev>::PointsDevice(TQueue& queue, int32_t n_points)
-      : m_buffer{make_device_buffer<std::byte[]>(queue,
-                                                 soa::device::computeSoASize<Ndim>(n_points))},
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  inline PointsDevice<TDev, Ndim>::PointsDevice(TDev& device, Dim<Ndim> dim, int32_t n_points)
+      : m_buffer{make_device_buffer<std::byte>(device, soa::device::computeSoASize(dim, n_points))},
+        m_device(device),
         m_view{},
         m_size{n_points} {
     soa::device::partitionSoAView<Ndim>(m_view, m_buffer.data(), n_points);
   }
 
-  template <std::size_t Ndim, concepts::device TDev>
-  template <concepts::queue TQueue>
-  inline PointsDevice<Ndim, TDev>::PointsDevice(TQueue& queue,
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  inline PointsDevice<TDev, Ndim>::PointsDevice(TDev& device,
+                                                Dim<Ndim> dim,
                                                 int32_t n_points,
                                                 std::span<std::byte> buffer)
-      : m_buffer{make_device_buffer<std::byte[]>(queue, 3 * n_points * sizeof(float))},
+      : m_buffer{make_device_buffer<std::byte>(device, 3 * n_points * sizeof(float))},
+        m_device(device),
         m_view{},
         m_size{n_points} {
     soa::device::partitionSoAView<Ndim>(m_view, m_buffer.data(), buffer.data(), n_points);
   }
 
-  template <std::size_t Ndim, concepts::device TDev>
-  template <concepts::queue TQueue>
-  inline PointsDevice<Ndim, TDev>::PointsDevice(TQueue& queue,
-                                                int32_t n_points,
-                                                std::span<float> input,
-                                                std::span<int> output)
-      : m_buffer{make_device_buffer<std::byte[]>(queue, 3 * n_points * sizeof(float))},
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  inline PointsDevice<TDev, Ndim>::PointsDevice(
+      TDev& device, Dim<Ndim> dim, int32_t n_points, std::span<float> input, std::span<int> output)
+      : m_buffer{make_device_buffer<std::byte>(device, 3 * n_points * sizeof(float))},
+        m_device(device),
         m_view{},
         m_size{n_points} {
     soa::device::partitionSoAView<Ndim>(m_view, m_buffer.data(), n_points, input, output);
   }
 
-  template <std::size_t Ndim, concepts::device TDev>
-  template <concepts::queue TQueue>
-  inline PointsDevice<Ndim, TDev>::PointsDevice(TQueue& queue,
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  inline PointsDevice<TDev, Ndim>::PointsDevice(TDev& device,
+                                                Dim<Ndim> dim,
                                                 int32_t n_points,
                                                 std::span<float> coordinates,
                                                 std::span<float> weights,
                                                 std::span<int> output)
-      : m_buffer{make_device_buffer<std::byte[]>(queue, 3 * n_points * sizeof(float))},
+      : m_buffer{make_device_buffer<std::byte>(device, 3 * n_points * sizeof(float))},
+        m_device(device),
         m_view{},
         m_size{n_points} {
     soa::device::partitionSoAView<Ndim>(
         m_view, m_buffer.data(), n_points, coordinates, weights, output);
   }
 
-  template <std::size_t Ndim, concepts::device TDev>
-  template <concepts::queue TQueue>
-  inline PointsDevice<Ndim, TDev>::PointsDevice(TQueue& queue,
-                                                int32_t n_points,
-                                                float* input,
-                                                int* output)
-      : m_buffer{make_device_buffer<std::byte[]>(queue, 3 * n_points * sizeof(float))},
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  inline PointsDevice<TDev, Ndim>::PointsDevice(
+      TDev& device, Dim<Ndim> dim, int32_t n_points, float* input, int* output)
+      : m_buffer{make_device_buffer<std::byte>(device, 3 * n_points * sizeof(float))},
+        m_device(device),
         m_view{},
         m_size{n_points} {
     soa::device::partitionSoAView<Ndim>(m_view, m_buffer.data(), n_points, input, output);
   }
 
-  template <std::size_t Ndim, concepts::device TDev>
-  template <concepts::queue TQueue>
-  inline PointsDevice<Ndim, TDev>::PointsDevice(
-      TQueue& queue, int32_t n_points, float* coordinates, float* weights, int* output)
-      : m_buffer{make_device_buffer<std::byte[]>(queue, 3 * n_points * sizeof(float))},
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  inline PointsDevice<TDev, Ndim>::PointsDevice(TDev& device,
+                                                Dim<Ndim> dim,
+                                                int32_t n_points,
+                                                float* coordinates,
+                                                float* weights,
+                                                int* output)
+      : m_buffer{make_device_buffer<std::byte>(device, 3 * n_points * sizeof(float))},
+        m_device(device),
         m_view{},
         m_size{n_points} {
     soa::device::partitionSoAView<Ndim>(
         m_view, m_buffer.data(), n_points, coordinates, weights, output);
   }
 
-  template <std::size_t Ndim, concepts::device TDev>
-  template <concepts::queue TQueue, concepts::pointer... TBuffers>
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  template <concepts::Pointer... TBuffers>
     requires(sizeof...(TBuffers) == Ndim + 2 and Ndim > 1)
-  inline PointsDevice<Ndim, TDev>::PointsDevice(TQueue& queue,
+  inline PointsDevice<TDev, Ndim>::PointsDevice(TDev& device,
+                                                Dim<Ndim> dim,
                                                 int32_t n_points,
                                                 TBuffers... buffers)
-      : m_buffer{make_device_buffer<std::byte[]>(queue, 3 * n_points * sizeof(float))},
+      : m_buffer{make_device_buffer<std::byte>(device, 3 * n_points * sizeof(float))},
+        m_device(device),
         m_view{},
         m_size{n_points} {
     soa::device::partitionSoAView<Ndim>(m_view, m_buffer.data(), n_points, buffers...);
   }
 
-  template <std::size_t Ndim, concepts::device TDev>
-  ALPAKA_FN_HOST inline auto PointsDevice<Ndim, TDev>::rho() const {
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  ALPAKA_FN_HOST inline auto PointsDevice<TDev, Ndim>::rho() const {
     return std::span<const float>(m_view.rho, m_size);
   }
-  template <std::size_t Ndim, concepts::device TDev>
-  ALPAKA_FN_HOST inline auto PointsDevice<Ndim, TDev>::rho() {
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  ALPAKA_FN_HOST inline auto PointsDevice<TDev, Ndim>::rho() {
     return std::span<float>(m_view.rho, m_size);
   }
 
-  template <std::size_t Ndim, concepts::device TDev>
-  ALPAKA_FN_HOST inline auto PointsDevice<Ndim, TDev>::nearestHigher() const {
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  ALPAKA_FN_HOST inline auto PointsDevice<TDev, Ndim>::nearestHigher() const {
     return std::span<const int>(m_view.nearest_higher, m_size);
   }
-  template <std::size_t Ndim, concepts::device TDev>
-  ALPAKA_FN_HOST inline auto PointsDevice<Ndim, TDev>::nearestHigher() {
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  ALPAKA_FN_HOST inline auto PointsDevice<TDev, Ndim>::nearestHigher() {
     return std::span<int>(m_view.nearest_higher, m_size);
   }
 
-  template <std::size_t Ndim, concepts::device TDev>
-  ALPAKA_FN_HOST inline auto PointsDevice<Ndim, TDev>::isSeed() const {
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  ALPAKA_FN_HOST inline auto PointsDevice<TDev, Ndim>::isSeed() const {
     return std::span<const int>(m_view.is_seed, m_size);
   }
-  template <std::size_t Ndim, concepts::device TDev>
-  ALPAKA_FN_HOST inline auto PointsDevice<Ndim, TDev>::isSeed() {
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  ALPAKA_FN_HOST inline auto PointsDevice<TDev, Ndim>::isSeed() {
     return std::span<int>(m_view.is_seed, m_size);
   }
 
-  template <std::size_t Ndim, concepts::device TDev>
-  ALPAKA_FN_HOST inline const auto& PointsDevice<Ndim, TDev>::n_clusters() {
+  template <alpaka::onHost::concepts::Device TDev, std::size_t Ndim>
+  ALPAKA_FN_HOST inline const auto& PointsDevice<TDev, Ndim>::n_clusters() {
+    auto queue = get_queue(m_device);
+
     assert(m_clustered &&
            "The points have to be clustered before the cluster properties can be accessed");
     if (!m_nclusters.has_value()) {
       auto cluster_ids = this->clusterIndexes();
-      m_nclusters = internal::algorithm::reduce(cluster_ids.begin(),
-                                                cluster_ids.end(),
-                                                std::numeric_limits<int32_t>::lowest(),
-                                                clue::nostd::maximum<int32_t>{}) +
-                    1;
+      using T_Elem = typename ALPAKA_TYPEOF(cluster_ids)::value_type;
+      auto it_max = internal::algorithm::max_element(queue, cluster_ids.begin(), cluster_ids.end());
+      T_Elem host_val{0};
+      auto ptr = std::to_address(it_max);
+      auto view = alpaka::makeView(alpaka::api::host, &host_val, Vec1D{T_Elem{1}});
+      auto dev_view = alpaka::makeView(queue, ptr, Vec1D{T_Elem{1}});
+      alpaka::onHost::memcpy(queue, view, dev_view, Vec1D{T_Elem{1}});
+      alpaka::onHost::wait(queue);
+      m_nclusters = host_val + 1;
     }
 
     return m_nclusters.value();

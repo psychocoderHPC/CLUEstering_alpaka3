@@ -6,7 +6,7 @@
 #include "CLUEstering/utils/detail/get_cluster_properties.hpp"
 #include "CLUEstering/internal/alpaka/memory.hpp"
 #include "CLUEstering/internal/meta/apply.hpp"
-
+#include "CLUEstering/detail/Dim.hpp"
 #include <alpaka/alpaka.hpp>
 #include <cassert>
 #include <optional>
@@ -20,7 +20,7 @@ namespace clue {
 
     // No need to allocate temporary buffers on the host
     template <std::size_t Ndim>
-    inline auto computeSoASize(int32_t n_points) {
+    inline std::size_t computeSoASize(Dim<Ndim> /**unused **/, int32_t n_points) {
       if (n_points <= 0) {
         throw std::invalid_argument(
             "Number of points passed to PointsHost constructor must be positive.");
@@ -28,6 +28,8 @@ namespace clue {
       return ((Ndim + 1) * sizeof(float) + sizeof(int)) * n_points;
     }
 
+    template <concepts::Queue TQueue, std::size_t Ndim>
+    auto copyToHost(TQueue& queue, const PointsDevice<DevType<TQueue>, Ndim>& d_points);
     template <std::size_t Ndim>
     inline void partitionSoAView(PointsView<Ndim>& view, std::byte* buffer, int32_t n_points) {
       meta::apply<Ndim>([&]<std::size_t Dim>() {
@@ -37,7 +39,7 @@ namespace clue {
       view.cluster_index = reinterpret_cast<int*>(buffer + (Ndim + 1) * n_points * sizeof(float));
       view.n = n_points;
     }
-    template <std::size_t Ndim, concepts::pointer... TBuffers>
+    template <std::size_t Ndim, concepts::Pointer... TBuffers>
       requires(sizeof...(TBuffers) == 3)
     inline void partitionSoAView(PointsView<Ndim>& view, int32_t n_points, TBuffers... buffer) {
       auto buffers_tuple = std::make_tuple(buffer...);
@@ -49,7 +51,7 @@ namespace clue {
       view.cluster_index = std::get<2>(buffers_tuple);
       view.n = n_points;
     }
-    template <std::size_t Ndim, concepts::pointer... TBuffers>
+    template <std::size_t Ndim, concepts::Pointer... TBuffers>
       requires(sizeof...(TBuffers) == 2)
     inline void partitionSoAView(PointsView<Ndim>& view, int32_t n_points, TBuffers... buffers) {
       auto buffers_tuple = std::make_tuple(buffers...);
@@ -61,7 +63,7 @@ namespace clue {
       view.cluster_index = std::get<1>(buffers_tuple);
       view.n = n_points;
     }
-    template <std::size_t Ndim, concepts::pointer... TBuffers>
+    template <std::size_t Ndim, concepts::Pointer... TBuffers>
       requires(sizeof...(TBuffers) == Ndim + 2 and Ndim > 1)
     inline void partitionSoAView(PointsView<Ndim>& view, int32_t n_points, TBuffers... buffers) {
       auto buffers_tuple = std::make_tuple(buffers...);
@@ -116,26 +118,23 @@ namespace clue {
   }  // namespace soa::host
 
   template <std::size_t Ndim>
-  template <concepts::queue TQueue>
-  inline PointsHost<Ndim>::PointsHost(TQueue& queue, int32_t n_points)
-      : m_buffer{make_host_buffer<std::byte[]>(queue, soa::host::computeSoASize<Ndim>(n_points))},
-        m_view{},
+  inline PointsHost<Ndim>::PointsHost(Dim<Ndim> dim, int32_t n_points)
+      : m_view{},
+        m_buffer{make_host_buffer<std::byte>(soa::host::computeSoASize(dim, n_points))},
         m_size{n_points} {
     soa::host::partitionSoAView<Ndim>(m_view, m_buffer->data(), n_points);
   }
 
   template <std::size_t Ndim>
-  template <concepts::queue TQueue>
-  inline PointsHost<Ndim>::PointsHost(TQueue&, int32_t n_points, std::span<std::byte> buffer)
+  inline PointsHost<Ndim>::PointsHost(Dim<Ndim> dim, int32_t n_points, std::span<std::byte> buffer)
       : m_view{}, m_size{n_points} {
-    assert(buffer.size() == soa::host::computeSoASize<Ndim>(n_points));
+    assert(buffer.size() == soa::host::computeSoASize(dim, n_points));
 
     soa::host::partitionSoAView<Ndim>(m_view, buffer.data(), n_points);
   }
 
   template <std::size_t Ndim>
-  template <concepts::queue TQueue>
-  inline PointsHost<Ndim>::PointsHost(TQueue&,
+  inline PointsHost<Ndim>::PointsHost(Dim<Ndim> dim,
                                       int32_t n_points,
                                       std::span<float> input,
                                       std::span<int> output)
@@ -144,8 +143,7 @@ namespace clue {
   }
 
   template <std::size_t Ndim>
-  template <concepts::queue TQueue>
-  inline PointsHost<Ndim>::PointsHost(TQueue&,
+  inline PointsHost<Ndim>::PointsHost(Dim<Ndim> /**unused**/,
                                       int32_t n_points,
                                       std::span<float> coordinates,
                                       std::span<float> weights,
@@ -155,32 +153,35 @@ namespace clue {
   }
 
   template <std::size_t Ndim>
-  template <concepts::queue TQueue, std::ranges::contiguous_range... TBuffers>
+  template <std::ranges::contiguous_range... TBuffers>
     requires(sizeof...(TBuffers) == Ndim + 2 and Ndim > 1)
-  inline PointsHost<Ndim>::PointsHost(TQueue&, int32_t n_points, TBuffers&&... buffers)
+  inline PointsHost<Ndim>::PointsHost(Dim<Ndim> /**unused**/,
+                                      int32_t n_points,
+                                      TBuffers&&... buffers)
       : m_view{}, m_size{n_points} {
     soa::host::partitionSoAView<Ndim>(m_view, n_points, std::forward<TBuffers>(buffers)...);
   }
 
   template <std::size_t Ndim>
-  template <concepts::queue TQueue>
-  inline PointsHost<Ndim>::PointsHost(TQueue&, int32_t n_points, float* input, int* output)
+  inline PointsHost<Ndim>::PointsHost(Dim<Ndim> /**unused**/,
+                                      int32_t n_points,
+                                      float* input,
+                                      int* output)
       : m_view{}, m_size{n_points} {
     soa::host::partitionSoAView<Ndim>(m_view, n_points, input, output);
   }
 
   template <std::size_t Ndim>
-  template <concepts::queue TQueue>
   inline PointsHost<Ndim>::PointsHost(
-      TQueue&, int32_t n_points, float* coordinates, float* weights, int* output)
+      Dim<Ndim> /**unused**/, int32_t n_points, float* coordinates, float* weights, int* output)
       : m_view{}, m_size{n_points} {
     soa::host::partitionSoAView<Ndim>(m_view, n_points, coordinates, weights, output);
   }
 
   template <std::size_t Ndim>
-  template <concepts::queue TQueue, concepts::pointer... TBuffers>
+  template <concepts::Pointer... TBuffers>
     requires(sizeof...(TBuffers) == Ndim + 2 and Ndim > 1)
-  inline PointsHost<Ndim>::PointsHost(TQueue&, int32_t n_points, TBuffers... buffers)
+  inline PointsHost<Ndim>::PointsHost(Dim<Ndim> /**unused**/, int32_t n_points, TBuffers... buffers)
       : m_view{}, m_size{n_points} {
     soa::host::partitionSoAView<Ndim>(m_view, n_points, buffers...);
   }

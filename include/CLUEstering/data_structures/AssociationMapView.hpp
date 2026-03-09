@@ -10,8 +10,11 @@
 #include <alpaka/alpaka.hpp>
 
 namespace clue {
-
-  template <concepts::device TDev>
+  namespace detail {
+    template <typename TDev>
+    class AssociationMapBase;
+  }
+  template <typename TDev>
   class AssociationMap;
 
   /// @brief A view into an association map data structure that can be passed to kernels.
@@ -24,17 +27,20 @@ namespace clue {
       std::size_t values;
     };
 
-  private:
+  protected:
     int32_t* m_indexes;
     int32_t* m_offsets;
     Extents m_extents;
-
-    AssociationMapView() = default;
+    //fail-safe constructor that prevents UB if view is accessed before wired
+    AssociationMapView()
+        : m_indexes(nullptr), m_offsets(nullptr), m_extents{.keys = 0U, .values = 0U} {}
     AssociationMapView(int32_t* indexes, int32_t* offsets, std::size_t nvalues, std::size_t nkeys)
         : m_indexes(indexes), m_offsets(offsets), m_extents{nvalues, nkeys} {}
 
-    template <concepts::device TDev>
+    template <typename TDev>
     friend class AssociationMap;
+    template <typename TDev>
+    friend class detail::AssociationMapBase;
 
   public:
     /// @brief Get the extents of the association map.
@@ -46,10 +52,14 @@ namespace clue {
     /// @param key The key for which to get the associated values.
     /// @return A span containing the values associated with the given key.
     ALPAKA_FN_ACC auto operator[](size_t key) {
-      auto size = m_offsets[key + 1] - m_offsets[key];
-      auto* buf_ptr = m_indexes + m_offsets[key];
-      return std::span<int32_t>{buf_ptr, static_cast<std::size_t>(size)};
+      const int32_t off0 = m_offsets[key];
+      const int32_t off1 = m_offsets[key + 1];
+
+      const int32_t* begin = m_indexes + off0;
+
+      return std::span<const int32_t>{begin, static_cast<size_t>(off1 - off0)};
     }
+
     /// @brief Get the associated values for a given key.
     ///
     /// @param key The key for which to get the associated values.

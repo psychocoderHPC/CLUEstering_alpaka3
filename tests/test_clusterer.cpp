@@ -11,21 +11,22 @@
 #include "doctest.h"
 
 TEST_CASE("Test make_cluster interfaces") {
-  const auto device = clue::get_device(0u);
-  clue::Queue queue(device);
+  auto device = clue::DevicePool::deviceAt(0U);
+  auto queue = clue::get_queue(device);
 
   const auto test_file_path = std::string(TEST_DATA_DIR) + "/data_32768.csv";
-  clue::PointsHost<2> h_points = clue::read_csv<2>(queue, test_file_path);
+  clue::Dim<2> dim{};
+  clue::PointsHost h_points = clue::read_csv(dim, test_file_path);
   const auto n_points = h_points.size();
-  clue::PointsDevice<2> d_points(queue, n_points);
+  clue::PointsDevice d_points{device, dim, n_points};
 
   const float dc{1.3f}, rhoc{10.f}, outlier{1.3f};
-  clue::Clusterer<2> algo(queue, dc, rhoc, outlier);
+  clue::Clusterer algo(queue, dim, dc, rhoc, outlier);
 
   SUBCASE("Run clustering without passing device points") {
     algo.make_clusters(queue, h_points);
 
-    CHECK(clue::silhouette(h_points) >= 0.9f);
+    CHECK((clue::silhouette(h_points) >= 0.9F));
   }
 
   SUBCASE("Run clustering without passing the queue and device points") {
@@ -37,20 +38,17 @@ TEST_CASE("Test make_cluster interfaces") {
     clue::copyToDevice(queue, d_points, h_points);
     algo.make_clusters(queue, d_points);
     clue::copyToHost(queue, h_points, d_points);
-    alpaka::wait(queue);
+    alpaka::onHost::wait(queue);
 
     CHECK(clue::silhouette(h_points) >= 0.9f);
   }
 }
 
 TEST_CASE("Test Clusterer constructors with invalid parameters") {
-  SUBCASE("Constructor without queue") {
-    CHECK_THROWS(clue::Clusterer<2>(-1.f, 10.f));
-    CHECK_THROWS(clue::Clusterer<2>(1.f, -10.f));
-  }
   SUBCASE("Constructor with queue") {
     auto queue = clue::get_queue(0u);
-    CHECK_THROWS(clue::Clusterer<2>(queue, -1.f, 10.f));
-    CHECK_THROWS(clue::Clusterer<2>(queue, 1.f, -10.f));
+    auto dim = ::clue::Dim<2>{};
+    CHECK_THROWS(clue::Clusterer(queue, dim, -1.f, 10.f));
+    CHECK_THROWS(clue::Clusterer(queue, dim, 1.f, -10.f));
   }
 }

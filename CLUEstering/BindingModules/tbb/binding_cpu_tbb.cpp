@@ -6,7 +6,7 @@
 #include <tuple>
 #include <vector>
 
-#include "../Run.hpp"
+#include "Run.hpp"
 
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
@@ -19,19 +19,19 @@ namespace alpaka_tbb_async {
 
   void listDevices(const std::string& backend) {
     const char tab = '\t';
-    const std::vector<Device> devices = alpaka::getDevs(clue::Platform{});
+    const auto devices = clue::DevicePool::devices();
     if (devices.empty()) {
       std::cout << "No devices found for the " << backend << " backend." << std::endl;
       return;
     } else {
       std::cout << backend << " devices found: \n";
       for (auto i = 0u; i < devices.size(); ++i) {
-        std::cout << tab << "device " << i << ": " << alpaka::getName(devices[i]) << '\n';
+        std::cout << tab << "device " << i << ": " << alpaka::onHost::getName(devices[i]) << '\n';
       }
     }
   }
 
-  template <clue::concepts::convolutional_kernel Kernel>
+  template <typename Kernel>
   void mainRun(float dc,
                float rhoc,
                float dm,

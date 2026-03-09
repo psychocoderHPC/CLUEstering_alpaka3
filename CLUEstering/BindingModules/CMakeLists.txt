@@ -25,14 +25,6 @@ string(
 set(PYBIND11_FINDPYTHON ON)
 set(PYBIND11_PYTHON_VERSION ">=3.8")
 
-find_package(Boost 1.75.0 REQUIRED COMPONENTS atomic)
-
-include(FetchContent)
-FetchContent_Declare(
-  alpaka
-  URL https://github.com/alpaka-group/alpaka/archive/refs/tags/1.2.0.tar.gz)
-FetchContent_MakeAvailable(alpaka)
-
 # create lib directory in CLUEstering folder
 file(MAKE_DIRECTORY ../lib)
 
@@ -41,44 +33,48 @@ pybind11_add_module(CLUE_Convolutional_Kernels SHARED
                     ${CMAKE_CURRENT_SOURCE_DIR}/binding_kernels.cpp)
 target_include_directories(CLUE_Convolutional_Kernels
                            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
-target_link_libraries(CLUE_Convolutional_Kernels PRIVATE alpaka::alpaka
-                                                         Boost::atomic)
+target_link_libraries(CLUE_Convolutional_Kernels PUBLIC CLUEstering::CLUEstering)
 target_compile_definitions(
-  CLUE_Convolutional_Kernels PRIVATE ALPAKA_HOST_ONLY
-                                     ALPAKA_ACC_CPU_B_SEQ_T_SEQ_ENABLED)
-set_target_properties(
-  CLUE_Convolutional_Kernels
-  PROPERTIES LIBRARY_OUTPUT_DIRECTORY
-             ${CMAKE_CURRENT_BINARY_DIR}/../../lib/CLUEstering/lib/)
-# copy shared library for local testing
-add_custom_command(
-  TARGET CLUE_Convolutional_Kernels
-  POST_BUILD
-  COMMAND
-    ${CMAKE_COMMAND} -E copy
-    ${CMAKE_CURRENT_BINARY_DIR}/../../lib/CLUEstering/lib/CLUE_Convolutional_Kernels.*
-    ${CMAKE_CURRENT_SOURCE_DIR}/../lib/)
+  CLUE_Convolutional_Kernels PRIVATE alpaka_SELECT_CpuSerial)
+set_target_properties(CLUE_Convolutional_Kernels
+        PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY
+        ${PROJECT_SOURCE_DIR}/CLUEstering/lib
+)
+alpaka_finalize(CLUE_Convolutional_Kernels)
 
-add_subdirectory(serial)
-
-find_package(TBB)
-if(TBB_FOUND)
-  add_subdirectory(tbb)
+# --- CUDA detection ---
+find_program(NVCC_EXECUTABLE nvcc)
+set(cuda_found FALSE)
+if(NVCC_EXECUTABLE)
+  set(cuda_found TRUE)
 endif()
 
-find_package(OpenMP)
-if(OpenMP_CXX_FOUND)
+# --- HIP detection (simple: hipcc on PATH) ---
+find_program(HIPCC_EXECUTABLE hipcc HINTS /opt/rocm/bin)
+set(hip_found FALSE)
+if(HIPCC_EXECUTABLE)
+  set(hip_found TRUE)
+endif()
+
+# --- Optional deps ---
+find_package(TBB QUIET)
+find_package(OpenMP QUIET)
+
+
+
+add_subdirectory(serial)
+if(CLUE_HAVE_TBB)
+  add_subdirectory(tbb)
+endif()
+if(CLUE_HAVE_OMP)
   add_subdirectory(openmp)
 endif()
 
-include(CheckLanguage)
-check_language(CUDA)
-if(CMAKE_CUDA_COMPILER)
+if(CLUE_HAVE_CUDA)
   add_subdirectory(cuda)
 endif()
 
-# GPU HIP
-check_language(HIP)
-if(CMAKE_HIP_COMPILER)
+if(CLUE_HAVE_HIP)
   add_subdirectory(hip)
 endif()

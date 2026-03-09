@@ -3,7 +3,6 @@
 
 #include "CLUEstering/core/detail/ComputeTiles.hpp"
 #include "CLUEstering/data_structures/PointsHost.hpp"
-#include "CLUEstering/data_structures/PointsDevice.hpp"
 #include "CLUEstering/data_structures/internal/Tiles.hpp"
 #include "CLUEstering/detail/concepts.hpp"
 #include <array>
@@ -14,9 +13,7 @@
 
 namespace clue::detail {
 
-  template <concepts::queue TQueue,
-            std::size_t Ndim,
-            concepts::device TDev = decltype(alpaka::getDev(std::declval<TQueue>()))>
+  template <typename TQueue, std::size_t Ndim, typename TDev>
   void setup_tiles(TQueue& queue,
                    std::optional<internal::Tiles<Ndim, TDev>>& tiles,
                    const PointsHost<Ndim>& points,
@@ -39,21 +36,24 @@ namespace clue::detail {
       tiles->reset(points.size(), ntiles, n_per_dim);
     }
 
-    auto min_max = clue::make_host_buffer<internal::CoordinateExtremes<Ndim>>(queue);
-    auto tile_sizes = clue::make_host_buffer<float[Ndim]>(queue);
-    detail::compute_tile_size(min_max.data(), tile_sizes.data(), points, n_per_dim);
+    auto min_max = make_host_buffer<internal::CoordinateExtremes<Ndim>>();
+    auto tile_sizes = make_host_buffer<float>(Ndim);
+    detail::compute_tile_size(min_max.data(), tile_sizes, points, n_per_dim);
+    alpaka::onHost::memcpy(queue, tiles->m_minmax, min_max);
+    alpaka::onHost::memcpy(queue, tiles->m_tilesizes, tile_sizes);
+    auto view = alpaka::makeView(wrapped_coordinates);
 
-    alpaka::memcpy(queue, tiles->minMax(), min_max);
-    alpaka::memcpy(queue, tiles->tileSize(), tile_sizes);
-    alpaka::memcpy(queue, tiles->wrapped(), clue::make_host_view(wrapped_coordinates.data(), Ndim));
+    auto& dst = tiles->m_wrapped;
+    alpaka::onHost::memcpy(queue, dst, view, alpaka::Vec<uint8_t, 1>{Ndim});
+    alpaka::onHost::wait(queue);
   }
 
-  template <concepts::queue TQueue,
+  template <concepts::Queue TQueue,
             std::size_t Ndim,
-            concepts::device TDev = decltype(alpaka::getDev(std::declval<TQueue>()))>
+            alpaka::onHost::concepts::Device TDev = decltype(std::declval<TQueue>().getDevice())>
   void setup_tiles(TQueue& queue,
                    std::optional<internal::Tiles<Ndim, TDev>>& tiles,
-                   const PointsDevice<Ndim, TDev>& points,
+                   const PointsDevice<TDev, Ndim>& points,
                    int points_per_tile,
                    const std::array<uint8_t, Ndim>& wrapped_coordinates) {
     auto ntiles =
@@ -72,13 +72,13 @@ namespace clue::detail {
       tiles->reset(points.size(), ntiles, n_per_dim);
     }
 
-    auto min_max = clue::make_host_buffer<internal::CoordinateExtremes<Ndim>>(queue);
-    auto tile_sizes = clue::make_host_buffer<float[Ndim]>(queue);
-    detail::compute_tile_size(min_max.data(), tile_sizes.data(), points, n_per_dim);
+    auto min_max = make_host_buffer<internal::CoordinateExtremes<Ndim>>();
+    auto tile_sizes = make_host_buffer<float>(Ndim);
+    detail::compute_tile_size(queue, min_max.data(), tile_sizes.getMdSpan(), points, n_per_dim);
 
-    alpaka::memcpy(queue, tiles->minMax(), min_max);
-    alpaka::memcpy(queue, tiles->tileSize(), tile_sizes);
-    alpaka::memcpy(queue, tiles->wrapped(), clue::make_host_view(wrapped_coordinates.data(), Ndim));
+    alpaka::onHost::memcpy(queue, tiles->m_minmax, min_max);
+    alpaka::onHost::memcpy(queue, tiles->m_minmax, tile_sizes);
+    alpaka::onHost::memcpy(queue, tiles->m_tilesizes, wrapped_coordinates);
   }
 
 }  // namespace clue::detail
